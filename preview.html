@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>揭开 Skill 面纱 — Claude Code 中 Skill 实现机制简析</title>
+<style>
+  :root {
+    --bg: #0e0e14;
+    --surface: #15151f;
+    --border: #28283a;
+    --accent: #7c6cf0;
+    --accent-light: #a594f9;
+    --green: #34d399;
+    --blue: #60a5fa;
+    --orange: #fbbf24;
+    --pink: #f472b6;
+    --text: #e4e4ec;
+    --text2: #a0a0b4;
+    --text3: #66667a;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: .8rem 1rem .6rem;
+  }
+  .cover { text-align: center; margin-bottom: .6rem; }
+  .cover-label {
+    display: inline-block; font-size: .55rem; font-weight: 600;
+    letter-spacing: .12em; text-transform: uppercase;
+    color: var(--accent-light); border: 1px solid rgba(124,108,240,.3);
+    padding: .08rem .5rem; border-radius: 999px; margin-bottom: .2rem;
+  }
+  .cover h1 {
+    font-size: 1.4rem; font-weight: 800; letter-spacing: -.02em;
+    background: linear-gradient(135deg, var(--text) 30%, var(--accent-light));
+    background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .cover .meta { font-size: .65rem; color: var(--text3); margin-top: .1rem; }
+
+  .preface { display: flex; gap: .35rem; margin-bottom: .6rem; }
+  .pf {
+    flex: 1; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 6px; padding: .35rem .5rem;
+  }
+  .pf .k { font-size: .55rem; font-weight: 700; color: var(--orange); margin-bottom: .05rem; }
+  .pf .v { font-size: .62rem; color: var(--text2); line-height: 1.4; }
+
+  .arch {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: .7rem .5rem .5rem; margin-bottom: .5rem;
+  }
+  .arch-title {
+    text-align: center; font-size: .58rem; font-weight: 700;
+    color: var(--text3); letter-spacing: .1em; margin-bottom: .4rem;
+  }
+  .arch svg { width: 100%; height: auto; display: block; }
+
+  .summary-bar { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .3rem; margin-top: .4rem; }
+  .sc {
+    border-radius: 6px; padding: .35rem .5rem; font-size: .6rem;
+    line-height: 1.4; border: 1px solid var(--border);
+  }
+  .sc.s1 { background: rgba(124,108,240,.03); }
+  .sc.s2 { background: rgba(96,165,250,.03); }
+  .sc.s3 { background: rgba(52,211,153,.03); }
+  .sc .l { font-size: .54rem; font-weight: 700; margin-bottom: .03rem; }
+  .s1 .l { color: var(--accent-light); }
+  .s2 .l { color: var(--blue); }
+  .s3 .l { color: var(--green); }
+  .sc .d { color: var(--text2); }
+
+  .refs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .3rem; margin-top: .4rem; }
+  .rf {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 6px; padding: .35rem .5rem;
+  }
+  .rf .t { font-size: .54rem; font-weight: 700; color: var(--pink); margin-bottom: .08rem; }
+  .rf li {
+    font-size: .58rem; color: var(--text2); list-style: none;
+    padding-left: .6rem; position: relative; margin-bottom: .02rem;
+  }
+  .rf li::before { content: '·'; position: absolute; left: 0; color: var(--pink); font-weight: bold; }
+
+  .footer { text-align: center; margin-top: .4rem; font-size: .55rem; color: var(--text3); }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="cover">
+    <div class="cover-label">Technical Deep Dive</div>
+    <h1>揭开 Skill 面纱 — Claude Code 中 Skill 实现机制简析</h1>
+    <div class="meta">三层架构 + 整体流程 + 调试方法 &nbsp;|&nbsp; 孙自浩 &nbsp;|&nbsp; 2026.05</div>
+  </div>
+
+  <div class="preface">
+    <div class="pf"><div class="k">分析框架</div><div class="v">以<strong>三层架构</strong>为骨架，步骤拆分 → 调用链路 → 具体源码</div></div>
+    <div class="pf"><div class="k">调试手段</div><div class="v"><strong>claude-code-best</strong> 补全源码 + 断点 + <strong>claude-tap</strong></div></div>
+    <div class="pf"><div class="k">建议</div><div class="v">忽略代码细节，<strong>把握整体脉络</strong></div></div>
+  </div>
+
+  <div class="arch">
+    <div class="arch-title">三层架构 · Skill 完整生命周期</div>
+    <svg viewBox="0 0 960 365" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 8" refX="10" refY="4" markerWidth="8" markerHeight="6" orient="auto">
+          <path d="M0,0 L10,4 L0,8 Z" fill="#555"/>
+        </marker>
+        <marker id="ah-a" viewBox="0 0 10 8" refX="10" refY="4" markerWidth="8" markerHeight="6" orient="auto">
+          <path d="M0,0 L10,4 L0,8 Z" fill="#7c6cf0"/>
+        </marker>
+        <marker id="ah-b" viewBox="0 0 10 8" refX="10" refY="4" markerWidth="8" markerHeight="6" orient="auto">
+          <path d="M0,0 L10,4 L0,8 Z" fill="#60a5fa"/>
+        </marker>
+        <marker id="ah-g" viewBox="0 0 10 8" refX="10" refY="4" markerWidth="8" markerHeight="6" orient="auto">
+          <path d="M0,0 L10,4 L0,8 Z" fill="#34d399"/>
+        </marker>
+      </defs>
+
+      <!-- ═══ L1 Subgraph ═══ -->
+      <rect x="8" y="24" width="290" height="335" rx="10" fill="rgba(124,108,240,.04)" stroke="rgba(124,108,240,.25)" stroke-width="1"/>
+      <!-- label -->
+      <rect x="52" y="14" width="200" height="20" rx="4" fill="#15151f"/>
+      <text x="152" y="28" text-anchor="middle" fill="#a594f9" font-size="9" font-weight="700" font-family="PingFang SC, sans-serif">Skill 数据与加载（加载）</text>
+
+      <!-- A1 node -->
+      <rect x="18" y="46" width="125" height="32" rx="5" fill="#1c1c2a" stroke="#28283a" stroke-width="1"/>
+      <text x="80" y="66" text-anchor="middle" fill="#a0a0b4" font-size="8.5" font-family="PingFang SC, sans-serif">.claude/skills/.../SKILL.md</text>
+      <!-- A1→B1 -->
+      <line x1="80" y1="78" x2="80" y2="97" stroke="#555" stroke-width="1" marker-end="url(#ah)"/>
+
+      <!-- B1 node -->
+      <rect x="14" y="98" width="132" height="34" rx="5" fill="#1c1c2a" stroke="#28283a" stroke-width="1"/>
+      <text x="80" y="113" text-anchor="middle" fill="#a0a0b4" font-size="8" font-family="PingFang SC, sans-serif">加载不同层级 SKILL.md</text>
+      <text x="80" y="124" text-anchor="middle" fill="#a0a0b4" font-size="8" font-family="PingFang SC, sans-serif">及引用文件</text>
+
+      <!-- A2 node -->
+      <rect x="158" y="46" width="128" height="32" rx="5" fill="#1c1c2a" stroke="#28283a" stroke-width="1"/>
+      <text x="222" y="66" text-anchor="middle" fill="#a0a0b4" font-size="8.5" font-family="PingFang SC, sans-serif">其他几种 Skill 来源</text>
+      <!-- A2→B2 -->
+      <line x1="222" y1="78" x2="222" y2="97" stroke="#555" stroke-width="1" marker-end="url(#ah)"/>
+
+      <!-- B2 node -->
+      <rect x="155" y="98" width="134" height="34" rx="5" fill="#1c1c2a" stroke="#28283a" stroke-width="1"/>
+      <text x="222" y="113" text-anchor="middle" fill="#a0a0b4" font-size="8" font-family="PingFang SC, sans-serif">不同加载流程</text>
+      <text x="222" y="124" text-anchor="middle" fill="#a0a0b4" font-size="8" font-family="PingFang SC, sans-serif">加载不同来源 skill</text>
+
+      <!-- B1→C -->
+      <path d="M80,132 L80,148 Q80,155 87,155 L145,155" fill="none" stroke="#7c6cf0" stroke-width="1" marker-end="url(#ah-a)" opacity=".6"/>
+      <!-- B2→C -->
+      <path d="M222,132 L222,148 Q222,155 215,155 L160,155" fill="none" stroke="#7c6cf0" stroke-width="1" opacity=".6"/>
+      <!-- label 汇总 -->
+      <text x="152" y="149" text-anchor="middle" fill="#7c6cf0" font-size="7.5" font-family="PingFang SC, sans-serif" opacity=".7">汇总</text>
+
+      <!-- C node -->
+      <rect x="105" y="145" width="95" height="26" rx="5" fill="rgba(124,108,240,.08)" stroke="#7c6cf0" stroke-width="1"/>
+      <text x="152" y="162" text-anchor="middle" fill="#a594f9" font-size="9" font-weight="600" font-family="PingFang SC, sans-serif">所有 Skill</text>
+
+      <!-- P node -->
+      <rect x="25" y="208" width="90" height="26" rx="5" fill="#1c1c2a" stroke="#28283a" stroke-width="1"/>
+      <text x="70" y="225" text-anchor="middle" fill="#a0a0b4" font-size="8.5" font-family="PingFang SC, sans-serif">其他命令...</text>
+
+      <!-- C→M (vertical down to M top) -->
+      <line x1="152" y1="171" x2="152" y2="260" stroke="#7c6cf0" stroke-width="1" marker-end="url(#ah-a)" opacity=".6"/>
+      <text x="162" y="242" fill="#7c6cf0" font-size="7.5" font-family="PingFang SC, sans-serif" opacity=".7">汇总</text>
+
+      <!-- P→M (vertical down to M top-left) -->
+      <line x1="70" y1="234" x2="70" y2="260" stroke="#555" stroke-width="1" marker-end="url(#ah)" opacity=".5"/>
+      <text x="47" y="252" fill="#66667a" font-size="7.5" font-family="PingFang SC, sans-serif" opacity=".7">汇总</text>
+
+      <!-- M node (wide enough to catch both arrows) -->
+      <rect x="45" y="268" width="210" height="26" rx="5" fill="rgba(124,108,240,.08)" stroke="#7c6cf0" stroke-width="1"/>
+      <text x="150" y="285" text-anchor="middle" fill="#a594f9" font-size="9" font-weight="600" font-family="PingFang SC, sans-serif">所有命令 (/xxx)</text>
+
+      <!-- ═══ L1 → L2 arrow ═══ -->
+      <line x1="298" y1="270" x2="365" y2="58" stroke="#555" stroke-width="1" marker-end="url(#ah)" stroke-dasharray="4,3"/>
+
+      <!-- ═══ L2 Subgraph ═══ -->
+      <rect x="368" y="24" width="255" height="335" rx="10" fill="rgba(96,165,250,.03)" stroke="rgba(96,165,250,.22)" stroke-width="1"/>
+      <rect x="392" y="14" width="205" height="20" rx="4" fill="#15151f"/>
+      <text x="495" y="28" text-anchor="middle" fill="#60a5fa" font-size="9" font-weight="700" font-family="PingFang SC, sans-serif">Skill 信息组装（教模型怎么用）</text>
+
+      <!-- N node -->
+      <rect x="390" y="42" width="160" height="26" rx="5" fill="rgba(96,165,250,.06)" stroke="#60a5fa" stroke-width="1"/>
+      <text x="470" y="59" text-anchor="middle" fill="#60a5fa" font-size="8.5" font-weight="500" font-family="PingFang SC, sans-serif">所有命令 (/xxx)</text>
+
+      <!-- N→D -->
+      <line x1="470" y1="68" x2="470" y2="92" stroke="#60a5fa" stroke-width="1" marker-end="url(#ah-b)" opacity=".6"/>
+      <text x="483" y="83" fill="#60a5fa" font-size="7.5" font-family="PingFang SC, sans-serif" opacity=".7">筛选</text>
+
+      <!-- D node -->
+      <rect x="405" y="93" width="130" height="26" rx="5" fill="rgba(96,165,250,.08)" stroke="#60a5fa" stroke-width="1"/>
+      <text x="470" y="110" text-anchor="middle" fill="#60a5fa" font-size="9" font-weight="600" font-family="PingFang SC, sans-serif">模型可用的 Skill</text>
+
+      <!-- D→E -->
+      <path d="M440,119 L440,148" fill="none" stroke="#60a5fa" stroke-width="1" marker-end="url(#ah-b)" opacity=".5"/>
+      <!-- D→F -->
+      <path d="M500,119 L500,208" fill="none" stroke="#60a5fa" stroke-width="1" marker-end="url(#ah-b)" opacity=".5"/>
+
+      <!-- E node -->
+      <rect x="378" y="148" width="190" height="42" rx="5" fill="#1c1c2a" stroke="#28283a" stroke-width="1"/>
+      <text x="473" y="166" text-anchor="middle" fill="#a0a0b4" font-size="8" font-family="PingFang SC, sans-serif">组装系统提示词时</text>
+      <text x="473" y="179" text-anchor="middle" fill="#a0a0b4" font-size="8" font-family="PingFang SC, sans-serif">注入 Skill 使用指导</text>
+
+      <!-- F node -->
+      <rect x="378" y="208" width="190" height="42" rx="5" fill="#1c1c2a" stroke="#28283a" stroke-width="1"/>
+      <text x="473" y="226" text-anchor="middle" fill="#a0a0b4" font-size="8" font-family="PingFang SC, sans-serif">组装用户上下文时</text>
+      <text x="473" y="239" text-anchor="middle" fill="#a0a0b4" font-size="8" font-family="PingFang SC, sans-serif">注入可用 Skill 列表</text>
+
+      <!-- E→G -->
+      <path d="M473,190 L473,285" fill="none" stroke="#60a5fa" stroke-width="1" marker-end="url(#ah-b)" opacity=".5"/>
+      <text x="483" y="270" fill="#60a5fa" font-size="7" font-family="PingFang SC, sans-serif" opacity=".6">系统提示词</text>
+
+      <!-- F→G -->
+      <path d="M473,250 L473,285" fill="none" stroke="#60a5fa" stroke-width="1" opacity=".5"/>
+      <text x="483" y="276" fill="#60a5fa" font-size="7" font-family="PingFang SC, sans-serif" opacity=".6">用户上下文</text>
+
+      <!-- G node -->
+      <rect x="382" y="286" width="190" height="26" rx="5" fill="rgba(96,165,250,.08)" stroke="#60a5fa" stroke-width="1"/>
+      <text x="477" y="303" text-anchor="middle" fill="#60a5fa" font-size="8.5" font-weight="600" font-family="PingFang SC, sans-serif">通过 API 参数发送给模型</text>
+
+      <!-- ═══ L2 → L3 arrow ═══ -->
+      <line x1="623" y1="299" x2="690" y2="200" stroke="#555" stroke-width="1" marker-end="url(#ah)" stroke-dasharray="4,3"/>
+
+      <!-- ═══ L3 Subgraph ═══ -->
+      <rect x="693" y="24" width="255" height="335" rx="10" fill="rgba(52,211,153,.03)" stroke="rgba(52,211,153,.22)" stroke-width="1"/>
+      <rect x="730" y="14" width="180" height="20" rx="4" fill="#15151f"/>
+      <text x="820" y="28" text-anchor="middle" fill="#34d399" font-size="9" font-weight="700" font-family="PingFang SC, sans-serif">Skill 的使用（实际使用）</text>
+
+      <!-- I node -->
+      <rect x="715" y="55" width="170" height="38" rx="5" fill="#1c1c2a" stroke="#28283a" stroke-width="1"/>
+      <text x="800" y="72" text-anchor="middle" fill="#a0a0b4" font-size="8" font-family="PingFang SC, sans-serif">用户调用 skill</text>
+      <text x="800" y="84" text-anchor="middle" fill="#a0a0b4" font-size="8" font-family="PingFang SC, sans-serif">/skill-name</text>
+
+      <!-- J node -->
+      <rect x="715" y="120" width="170" height="38" rx="5" fill="#1c1c2a" stroke="#28283a" stroke-width="1"/>
+      <text x="800" y="137" text-anchor="middle" fill="#a0a0b4" font-size="8" font-family="PingFang SC, sans-serif">模型通过 Skill 工具调用 skill</text>
+      <text x="800" y="149" text-anchor="middle" fill="#a0a0b4" font-size="7.5" font-family="monospace">Skill({ skill: 'review-pr', 'args'})</text>
+
+      <!-- I→K -->
+      <path d="M800,93 L800,178" fill="none" stroke="#34d399" stroke-width="1" marker-end="url(#ah-g)" opacity=".5"/>
+      <!-- J→K -->
+      <path d="M800,158 L800,178" fill="none" stroke="#34d399" stroke-width="1" marker-end="url(#ah-g)" opacity=".5"/>
+
+      <!-- K node -->
+      <rect x="710" y="178" width="185" height="38" rx="5" fill="rgba(52,211,153,.07)" stroke="#34d399" stroke-width="1"/>
+      <text x="802" y="195" text-anchor="middle" fill="#34d399" font-size="8" font-weight="500" font-family="PingFang SC, sans-serif">展开 Skill 具体内容</text>
+      <text x="802" y="208" text-anchor="middle" fill="#34d399" font-size="8" font-weight="500" font-family="PingFang SC, sans-serif">追加到对话消息中</text>
+
+      <!-- K→L -->
+      <line x1="802" y1="216" x2="802" y2="280" stroke="#34d399" stroke-width="1" marker-end="url(#ah-g)" opacity=".5"/>
+
+      <!-- L node -->
+      <rect x="705" y="281" width="195" height="26" rx="5" fill="rgba(52,211,153,.07)" stroke="#34d399" stroke-width="1"/>
+      <text x="802" y="298" text-anchor="middle" fill="#34d399" font-size="8.5" font-weight="600" font-family="PingFang SC, sans-serif">通过 API 参数发送给模型</text>
+    </svg>
+  </div>
+
+  <div class="summary-bar">
+    <div class="sc s1"><div class="l">Layer 1</div><div class="d">加载不同来源的 Skill，收敛为统一类型，汇总成 Command 列表</div></div>
+    <div class="sc s2"><div class="l">Layer 2</div><div class="d">将可用 Skill 列表组装进系统提示词和用户上下文，发送给模型</div></div>
+    <div class="sc s3"><div class="l">Layer 3</div><div class="d">用户/模型调用后展开 Skill 主体，追加到对话发送给模型</div></div>
+  </div>
+
+  <div class="refs">
+    <div class="rf"><div class="t">AI 辅助体验</div><ul><li>辅助理解代码，提出三层架构模型</li><li>70%+ 文本工作量由 AI 完成</li><li>人把控方向、目录编排、信息密度</li></ul></div>
+    <div class="rf"><div class="t">源码洞察</div><ul><li>CC 内部也在大量探索，feature 门遍布各处</li><li>无状态 API：工程简单性优先于传输效率</li></ul></div>
+    <div class="rf"><div class="t">行业思考</div><ul><li>AI 能支撑顶级复杂度的代码工程</li><li>CC 护城河极强，编程 Agent 格局初定</li></ul></div>
+  </div>
+
+  <div class="footer">三层架构 · 步骤拆分 → 调用链路 → 具体源码 · claude-code-best + claude-tap 调试验证</div>
+</div>
+</body>
+</html>
